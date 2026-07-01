@@ -1,0 +1,2207 @@
+! ####################################
+!  Grammar
+! ####################################
+
+[ BlockIfWorn p_obj;
+	if(p_obj == 0 || p_obj notin player || p_obj hasnt worn) rfalse;
+	"Not while wearing ", (the) p_obj, ".";
+];
+
+[ AboutSub;
+	"This is a translation of a game called SkolAdventure, which was written
+		in Swedish, in BASIC for Spectravideo, by Jon Wätte and Mikael 
+		Gajecki. It was published by Nordiska Spectravideoklubben in 
+		SpectraView, vol. 2, no. 1, pp. 2-4; vol. 2, no. 2, pp. 10-12; 
+		vol. 2, no. 3, pp. ?-? (the pages were unnumbered in this issue)
+		in 1985.^^
+		Mikael Mib Barnholdt translated the game to English and ported it to C#
+		in 2026. Jonathan Gilbert made a BASIC version in 2026, which can 
+		be played in Swedish or English.^^
+		This port was made by Fredrik Ramsberg in 2026, and it's based on
+		Jonathan Gilbert's code."; 
+];
+
+[ ShowVerbsSub;
+	"Some commands that this game understands:^
+		^Go [direction]
+		^Take [object]
+		^Drop [object]
+		^Things (i, inventory)
+		^Help
+		^Drill [object]
+		^Plug in [object]
+		^Examine [object]
+		^Unlock [object]
+		^Lock [object]
+		^Open [object]
+		^Close [object]
+		^Drink [object]
+		^Pick [object]
+		^Use [object]
+		^Cut [object]
+		^Read [object]
+		^Search
+		^Help
+	^^Verbs (?), About, Quit (q, end), Wait (z), Save, Restore, Restart, Places, Objects.";
+];
+
+[ HelpSub;
+	"Have you looked everywhere?";
+];
+
+![ _ListObjsMsg p_parent;
+!	p_parent = 0; ! Avoid warning
+!	print "^You can ";
+!	if(also_flag) print "also ";
+!	print "see ";
+!];
+
+[ QuitSub;
+	PrintMsg(MSG_ARE_YOU_SURE);
+	if(YesOrNo()) {
+		print "Ok.^";
+		deadflag = GS_QUIT;
+	} else
+		rtrue;
+];
+
+[ RestartSub;
+	PrintMsg(MSG_ARE_YOU_SURE);
+	if(YesOrNo()) {
+		@restart;
+		return MSG_FAILED;
+	}
+];
+
+[ RestoreSub;
+	@restore ?_restore_was_successful; ! can't use @restore because of compiler test
+	return MSG_FAILED;
+._restore_was_successful;
+! This is never reached, since a successful restore continues after save opcode.
+	rtrue;
+];
+
+[ SaveSub;
+	@save ?_save_was_successful;
+	return MSG_FAILED;
+._save_was_successful;
+	return MSG_OK;
+];
+
+Array dir_name_array -->
+	"North" "South" "East" "West";
+
+[ Look _ceil _obj _result _msg _action;
+
+!	_ceil = ScopeCeiling(player);
+	_ceil = location;
+
+#IfDef OPTIONAL_SCORED;
+	if(location has scored && location hasnt visited) {
+		score = score + ROOM_SCORE;
+#IfDef OPTIONAL_FULL_SCORE;
+		places_score = places_score + ROOM_SCORE;
+#EndIf;
+	}
+#EndIf;
+	new_line;
+	_PrintObjName(location);
+
+	_obj = parent(player);
+#Ifdef OPTIONAL_DARKNESS;
+	if(location == thedark) {
+		_obj = location;
+	}
+#Endif;
+	if(_obj ~= location) {
+		if(_obj has supporter) print " (On "; else print " (In ";
+		print (the) _obj;
+		print ")";
+	}
+	new_line;
+	if((lookmode == 1 && location hasnt visited) || lookmode == 2)
+		PrintOrRun(location, description);
+#Ifdef OPTIONAL_DARKNESS;
+	if(location == thedark) {
+		jump _EndOfLookRoutine;
+	}
+#Endif;
+
+	also_flag = false;
+	! write intial and describe messages in a new paragraph
+	objectloop(_obj in _ceil)
+		if(_obj hasnt scenery or concealed && _obj ~= player) {
+			give _obj workflag;
+			if(_obj.&describe) {
+				_result = PrintOrRun(_obj, describe);
+				if(_result) {
+					give _obj ~workflag;
+					if(_result ~= 2) also_flag = true;
+					continue;
+				}
+			}
+			if(_obj.&initial && _obj hasnt moved) {
+				give _obj ~workflag;
+				new_line;
+				PrintOrRun(_obj, initial);
+				also_flag = true;
+			}
+		}
+
+	_msg = "^You see ";
+	if(also_flag) _msg = "^You also see ";
+	
+	if(PrintContents(_msg, _ceil, WORKFLAG_BIT)) { print ".^"; also_flag = true; }
+
+	if(also_flag == false) print "^You see nothing special.^";
+
+	! Print exits
+	_msg = false;
+	print "^You can go ";
+	for(_result = 1: _result <= 4: _result++) {
+		_obj = direction_properties_array->_result;
+		_action = location._obj;
+		if(_action) {
+			if(_msg) print ", ";
+			print (string) dir_name_array-->(_result - 1);
+			_msg = true;
+		}
+	}
+	if(_msg == false) print "Nowhere";
+	print ".^";
+		
+		
+
+._EndOfLookRoutine;
+#Ifdef LookRoutine;
+	! finally, call the optional library entry routine
+	RunEntryPointRoutine(LookRoutine);
+#Endif;
+	_action = action; action = ##Look;
+	AfterRoutines();
+	action = _action;
+
+	give location visited;
+
+	run_after_routines_msg = 1;
+
+];
+
+[ LookSub _old_lookmode;
+	meta = true;
+	_old_lookmode = lookmode;
+	lookmode = 2; ! force long description
+	Look();
+	lookmode = _old_lookmode;
+];
+
+#Ifdef OPTIONAL_LOOKMODE;
+[ LookModeSub;
+	meta = true;
+	switch(parse-->3) {
+		'brief', 'normal': lookmode = 1;
+		'verbose', 'long': lookmode = 2;
+		'superbrief', 'short': lookmode = 3;
+	}
+	return MSG_OK;
+];
+#Endif;
+
+[ WaitSub;
+	run_after_routines_msg = "Time passes.";
+];
+
+[ ExamineSub;
+#Ifdef OPTIONAL_DARKNESS;
+	if(location == thedark) return MSG_ITS_DARK;
+#Endif;
+	if(RunRoutines(noun, description) == false)
+		"It's ", (a) noun, ".";
+	run_after_routines_msg = 1;
+];
+
+[ SearchSub _obj;
+#Ifdef OPTIONAL_DARKNESS;
+	if(location == thedark) return MSG_ITS_DARK;
+#Endif;
+	print "You find ";
+	objectloop(_obj in location) {
+		if(_obj has concealed) {
+			give _obj workflag;
+			give _obj ~concealed;
+		} else
+			give _obj ~workflag;
+	}
+	if(PrintContents(0, location, WORKFLAG_BIT) == false) print "nothing of interest";
+	run_after_routines_msg = 1;
+	".";
+];
+
+
+[ TakeSub _parent _container_or_supporter;
+	if(ObjectIsUntouchable(noun)) rtrue;
+	if(CommonAncestor(player, noun) == 0) return MSG_ABSURD;
+	if(noun has animate) return MSG_ABSURD;
+	if(noun has static) return MSG_IS_STATIC;
+	if(noun in player) "You already have that.";
+	if(IndirectlyContains(noun, player)) { PrintMsg(MSG_EXIT, noun); rtrue; }
+
+	_parent = parent(noun);
+	if(_parent && _parent has container or supporter)
+		_container_or_supporter = true;
+	if(_container_or_supporter && _RunFakeAction(_parent, ##LetGo, before)) 
+		rtrue; 
+
+	move noun to player;
+	give noun ~worn ~concealed;
+	update_moved = true;
+
+	if(_container_or_supporter && _RunFakeAction(_parent, ##LetGo, after)) 
+		rtrue; 
+
+	run_after_routines_msg = MSG_TAKEN;
+];
+
+[ TakeAllButSub _i _obj _loc _count;
+	_loc = parent(player);
+	GetScopeCopy();
+	for(_i = 0: _i<scope_copy_objects: _i++) {
+		_obj = scope_copy->_i;
+		if(_obj in _loc && _obj ~= noun && 
+				_obj hasnt scenery or static or animate or concealed) {
+			_count++;
+			if(keep_silent == 0) print (name) _obj, ": ";
+			<Take _obj>;
+		}
+	}
+	if(_count == 0) "There's nothing to take.";
+	run_after_routines_msg = 1;
+];
+
+[ DropSub _parent _is_obj;
+	if(noun == player) return MSG_ABSURD;
+	if(noun notin player) { PrintMsg(MSG_NOT_HOLDING, noun); rtrue; }
+	if(BlockIfWorn(noun)) rtrue;
+
+	_parent = parent(player);
+	if(_parent has container or supporter) {
+		_is_obj = true;
+		if(_RunFakeAction(_parent, ##Receive, before)) rtrue;
+	}
+	move noun to parent(player);
+	give noun moved ~worn ~concealed;
+#Ifdef OPTIONAL_DARKNESS;
+	if(location == thedark)
+		scope_modified = true;
+#Endif;
+	if(_is_obj && _RunFakeAction(_parent, ##Receive, after)) rtrue;
+
+	run_after_routines_msg = MSG_DROPPED;
+];
+
+[ DropAllButSub _i _obj _count; 
+	GetScopeCopy();
+	for(_i = 0: _i<scope_copy_objects: _i++) {
+		_obj = scope_copy->_i;
+		if(_obj in player && _obj ~= noun && _obj hasnt worn) {
+			_count++;
+			if(keep_silent == 0) print (name) _obj, ": ";
+			<Drop _obj>;
+		}
+	}
+	if(_count == 0) "There's nothing to drop.";
+	run_after_routines_msg = 1;
+];
+
+![ WearSub;
+!	if(noun == player) return MSG_ABSURD;
+!	if(ImplicitGrabIfNotHeld(noun)) rtrue;
+!	if(noun has worn) return "Already worn.";
+!	if(noun hasnt clothing) return "That can't be worn.";
+!	give noun worn;
+!	run_after_routines_msg = MSG_OK;
+!];
+
+![ DisrobeSub;
+!	if(noun == player) return MSG_ABSURD;
+!	if(noun notin player || noun hasnt worn) 
+!		"You're not wearing ",(ItOrThem) noun,".";
+!	if(noun hasnt clothing) return "That can't be worn.";
+!	give noun ~worn;
+!	run_after_routines_msg = MSG_OK;
+!];
+
+[ _RunFakeAction p_obj p_action p_property _action _result;
+#IfDef DEBUG;
+	if(debug_flag & 1) print "[ ~", (name) p_obj, "~.", (property) p_property, "() ]^";
+#EndIf;
+	receive_action = action;
+	_action = action; action = p_action;
+	_result = RunRoutines(p_obj, p_property);
+	action = _action;
+	return _result;
+];
+
+![ InsertSub;
+!	if(noun == player) return MSG_ABSURD;
+!	if(ImplicitGrabIfNotHeld(noun)) rtrue;
+!	if(second hasnt container) { return "You can't put anything inside that."; }
+!	if(second hasnt open) { PrintMsg(MSG_OBJ_NOT_OPEN, second); rtrue; }
+!	if(BlockIfWorn(noun)) rtrue;
+!
+!	if(_RunFakeAction(second, ##Receive, before)) rtrue; 
+!
+!	move noun to second;
+!
+!	if(_RunFakeAction(second, ##Receive, after)) rtrue; 
+!
+!	run_after_routines_msg = MSG_OK;
+!];
+
+![ PutOnSub;
+!	if(noun == player) return MSG_ABSURD;
+!	if(ImplicitGrabIfNotHeld(noun)) rtrue;
+!	if (ObjectIsUntouchable(second)) return;
+!	if(second hasnt supporter) { return "You can't put anything on that."; }
+!	if(BlockIfWorn(noun)) rtrue;
+!
+!	if(_RunFakeAction(second, ##Receive, before)) rtrue; 
+!
+!	move noun to second;
+!
+!	if(_RunFakeAction(second, ##Receive, after)) rtrue; 
+!
+!	run_after_routines_msg = MSG_OK;
+!];
+
+![ ThrowAtSub;
+!	if(ImplicitGrabIfNotHeld(noun)) rtrue;
+!	if(second has supporter)
+!		<<PutOn noun second>>;
+!	if (ObjectIsUntouchable(second)) return;
+!	if(BlockIfWorn(noun)) rtrue;
+!	if(_RunFakeAction(second, ##ThrownAt, before)) rtrue;
+!	if(second has animate)
+!		return MSG_ATTACK_DEFAULT;
+!	return MSG_OK;
+!];
+
+[ OpenSub;
+	<<Unlock noun>>;
+!	if(noun has open) "That's already open.";
+!	if(noun has locked) "That's locked.";
+!	if(noun hasnt openable) return MSG_TELL_ME_HOW;
+!	give noun open;
+!!	"You open ", (the) noun, ".";
+!	run_after_routines_msg = MSG_OK;
+];
+
+[ CloseSub;
+	"How would that help?";
+!	if(noun hasnt open) { PrintMsg(MSG_OBJ_NOT_OPEN, noun); rtrue; }
+!	if(noun hasnt openable) return MSG_TELL_ME_HOW;
+!	give noun ~open;
+!!	"You close ", (the) noun, ".";
+!	run_after_routines_msg = MSG_OK;
+];
+
+[ LockSub;
+	"It doesn't really work...";
+!	if(noun hasnt lockable) return MSG_NOT_LOCKABLE;
+!	if(noun has open) "That's open.";
+!	if(noun has locked) "That's already locked.";
+!	if(second == 0) return MSG_WHICH_KEY;
+!	if(noun.with_key ~= second) return MSG_DOESNT_FIT_LOCK;
+!	give noun locked;
+!	run_after_routines_msg = MSG_OK;
+];
+
+[ UnlockSub k;
+	if(SmallKey notin player && LargeKey notin player && LockPick notin player)
+		"With what?";
+	if(noun hasnt lockable) return MSG_NOT_LOCKABLE;
+	if(noun hasnt locked) "That's not locked.";
+!	if(second == 0) return MSG_WHICH_KEY;
+	k = noun.with_key;
+	if(k == 0 || k notin player)
+		"It doesn't really work...";
+!	if(noun.with_key ~= second) return MSG_DOESNT_FIT_LOCK;
+!	} 
+	give noun ~locked;
+	give noun open;
+	run_after_routines_msg = MSG_OK;
+];
+
+![ PushSub;
+!	if (ObjectIsUntouchable(noun)) return;
+!	if(noun has static) return MSG_IS_STATIC;
+!	if(noun has scenery || noun == player) return MSG_ABSURD;
+!	if(noun has animate) return MSG_NOT_POLITE;
+!	return MSG_NOTHING_HAPPENS;
+!];
+
+![ PullSub;
+!	return PushSub();
+!];
+
+![ TurnSub;
+!	return PushSub();
+!];
+
+![ SwitchOnSub;
+!	if(noun hasnt switchable) return MSG_NOT_SWITCHABLE;
+!	if(noun has on) "That's already on.";
+!	give noun on;
+!	run_after_routines_msg = "You turn it on.";
+!];
+
+![ SwitchOffSub;
+!	if(noun hasnt switchable) return MSG_NOT_SWITCHABLE;
+!	if(noun hasnt on) "That's already off.";
+!	give noun ~on;
+!	run_after_routines_msg = "You turn it off.";
+!];
+
+[ GoSub _val _old_loc;
+	_old_loc = real_location;
+	_val = real_location.direction;
+	if(_val < 2 || _val > top_object)
+		_val = real_location.direction(); ! May be string or routine
+	if(_val == 0)
+		"I can't !!";		
+	if(_val > 1 && _val <= top_object) {
+		if(_val has door) {
+			if(_val hasnt open) {
+				run_after_routines_msg = MSG_DOOR_CLOSED;
+				run_after_routines_arg_1 = _val;
+				rtrue;
+			}
+			if(_val provides door_to) {
+				_val = _val.door_to();
+			} else {
+				if(_val provides found_in && _val.#found_in == 4) {
+					if(real_location == _val.&found_in-->0)
+						_val = _val.&found_in-->1;
+					else
+						_val = _val.&found_in-->0;
+				} else {
+#Iftrue RUNTIME_ERRORS > RTE_MINIMUM;
+					_RunTimeError(ERR_BROKEN_DOOR, _val);
+#Endif;
+				}
+			}
+			
+		}
+		if(_RunFakeAction(_val, ##Going, before)) rtrue;
+		print "Ok.^";
+		if(Drill in player && Drill has general) {
+			give Drill ~general;
+			print "^Ouch ! You pulled the plug !^";
+		}
+		PlayerTo(_val,2);
+		if(_RunFakeAction(_old_loc, ##Going, after)) rtrue;
+		run_after_routines_msg = 1;
+	}
+];
+
+[ InventSub;
+	print "You are carrying ";
+	if(PrintContents(0, player)) print ".^";
+	else print "Nothing!^";
+	run_after_routines_msg = 1;
+];
+
+![ ClimbSub;
+!	if(noun == 0) { PrintMsg(MSG_MISSING_NOUN, "climb"); rtrue; }
+!	return MSG_ACHEIVE_NOTHING;
+!];
+
+[ EnterSub _dir;
+	if(noun == 0) { PrintMsg(MSG_MISSING_NOUN, "enter"); rtrue; }
+	if(ObjectIsUntouchable(noun)) rtrue;
+	if(IndirectlyContains(player, noun)) 
+		"Certainly not while you're holding ", (ItOrThem) noun, ".";  
+	if(player notin real_location) 
+		"You'd have to leave ", (the) parent(player), " first.";
+	if(noun hasnt door or container or supporter) return MSG_FUTILE;
+	if(noun hasnt open && noun hasnt supporter) { PrintMsg(MSG_OBJ_NOT_OPEN, noun); rtrue; }
+	if(noun has container or supporter) {
+		if(noun hasnt enterable) return MSG_FUTILE;
+		PlayerTo(noun, true);
+		run_after_routines_msg = MSG_OK;
+	} else if(noun provides door_dir) {
+		if(noun.#door_dir == 4) {
+			if(real_location == noun.&found_in-->0)
+				_dir = noun.&door_dir-->0;
+			else
+				_dir = noun.&door_dir-->1;
+		} else {
+			_dir = RunRoutines(noun, door_dir);
+		}
+!		print "Going direction ", (property) _dir, ".";
+		_dir = DirPropToFakeObj(_dir);
+		<Go _dir>;
+		run_after_routines_msg = 1;
+	} else {
+#Iftrue RUNTIME_ERRORS > RTE_MINIMUM;
+		_RunTimeError(ERR_BROKEN_DOOR, noun);
+#Endif;
+	}
+];
+
+![ ExitSub _parent;
+!	if(noun == 0) {
+!		_parent = parent(player);
+!		if(_parent ~= real_location)
+!			noun = _parent;
+!		else { 
+!			PrintMsg(MSG_MISSING_NOUN, "leave"); 
+!			rtrue;
+!		}
+!	}
+!	if(~~(player in noun))
+!		"But you're not in or on ", (the) noun, ".";
+!	if(noun hasnt open && noun has container) { PrintMsg(MSG_OBJ_NOT_OPEN, noun); rtrue; }
+!	PlayerTo(real_location, true);
+!	run_after_routines_msg = MSG_OK;
+!];
+
+![ AskSub;
+!	if(noun hasnt animate) return MSG_ONLY_ANIMATE;
+!	return MSG_NO_REPLY;
+!];
+
+![ TellSub;
+!	return AskSub();
+!];
+
+![ AnswerSub;
+!	if(noun == 0) "You do, to no one in particular.";
+!	return AskSub();
+!];
+
+![ GiveSub;
+!	if(ObjectIsUntouchable(noun)) return;
+!	if(ImplicitGrabIfNotHeld(second)) rtrue;
+!	if (noun == player)  return MSG_OK;
+!	if(BlockIfWorn(second)) rtrue;
+!!	if (RunLife(second, ##Give) ~= 0) rfalse;
+!	return MSG_GIVE_DEFAULT;
+!];
+
+![ ShowSub;
+!	if(ObjectIsUntouchable(noun)) return;
+!	if(ImplicitGrabIfNotHeld(second)) rtrue;
+!!	if (noun == player)  return MSG_OK;
+!!	if (RunLife(second, ##Give) ~= 0) rfalse;
+!	return MSG_NO_REPLY;
+!];
+
+![ AttackSub;
+!	if(ImplicitGrabIfNotHeld(second)) rtrue;
+!	if (ObjectIsUntouchable(noun)) return;
+!!	if (noun has animate && RunLife(noun, ##Attack) ~= 0) rfalse;
+!	return MSG_ATTACK_DEFAULT;
+!];
+
+![ _GeneralUselessAction;
+!	if(second && ImplicitGrabIfNotHeld(second)) rtrue;
+!	if (ObjectIsUntouchable(noun)) return;
+!	return MSG_ACHEIVE_NOTHING;
+!];
+
+![ BurnSub;
+!	return _GeneralUselessAction();
+!];
+
+[ CutSub;
+	if(TestScope(Knife))
+		<<Use Knife>>;
+	"Uuungh??? How do you do that ??";
+];
+
+
+![ TieSub;
+!	if (ObjectIsUntouchable(noun)) rtrue;
+!	if (second && ObjectIsUntouchable(second)) rtrue;
+!	return MSG_ACHEIVE_NOTHING;
+!];
+
+#Ifdef NO_SCORE;
+[ ScoreSub;
+	return MSG_SCORE_DEFAULT;
+];
+#Ifnot;
+#Ifndef PrintRank;
+[ PrintRank; "."; ];
+#Endif;
+[ ScoreSub;
+	PrintMsg(MSG_SCORE_DEFAULT);
+	PrintRank();
+];
+#Endif;
+
+#Ifdef OPTIONAL_FULL_SCORE;
+#Ifdef TASKS_PROVIDED;
+[ Achieved num;
+	if (task_done->num == 0) {
+		task_done->num = 1;
+		score = score + task_scores->num;
+	}
+];
+#Endif;
+[ PANum p_m _n;
+	print "  ";
+	_n = p_m;
+	if(_n < 0)    _n = -10 * p_m;
+	if(_n < 10)   print " ";
+	if(_n < 100)  print " ";
+	if(_n < 1000) print " ";
+._Panuml;
+	print p_m, " ";
+];
+#Endif;
+
+#Ifdef OPTIONAL_FULL_SCORE;
+#Ifdef TASKS_PROVIDED;
+[ FullScoreSub _i _score_sum _sc;
+#Ifnot;
+[ FullScoreSub _i _score_sum;
+#Endif;
+	new_line;
+	PrintMsg(MSG_FULLSCORE_START);
+#Ifdef TASKS_PROVIDED;
+	for(_i=0 : _i<NUMBER_TASKS : _i++)
+		if (task_done->_i == 1) {
+			_sc = task_scores->(_i);
+			PANum(_sc);
+			_score_sum = _score_sum + _sc;
+#Ifdef PrintTaskName;
+			PrintTaskName(_i);
+#Endif;
+		}
+#Ifnot;
+	_i = 0; ! Avoid warning
+#Endif;
+#Ifdef OPTIONAL_SCORED;
+	if(things_score ~= 0) {
+		PANum(things_score);
+		PrintMsg(MSG_FULLSCORE_OBJECTS);
+	}
+	if(places_score ~= 0) {
+		PANum(places_score);
+		PrintMsg(MSG_FULLSCORE_ROOMS);
+	}
+	_score_sum = score - _score_sum - things_score - places_score;
+#Ifnot;
+	_score_sum = score - _score_sum;
+#Endif;
+	if(_score_sum ~= 0) {
+		PANum(_score_sum);
+		PrintMsg(MSG_FULLSCORE_ACTIONS);
+	}
+	new_line;
+	PANum(score);
+	return MSG_FULLSCORE_END;
+];
+#Endif;
+
+[ ImplicitGrabIfNotHeld p_noun _ks;
+	! return true if p_noun isn't held by the player at the end of the call
+	! (so that you can use it like: if(_ImplicitGrabIfNotHeld(...)) { }
+	! Return false if actor isn't player or p_noun is 0
+	@je p_noun 0 ?rfalse;
+	if(p_noun in player) rfalse;
+!	PronounNotice(p_noun);
+	if(no_implicit_actions) { PrintMsg(MSG_NOT_HOLDING, p_noun); rtrue; }
+	PrintMsg(MSG_AUTO_TAKE, p_noun);
+	_ks = keep_silent;
+	keep_silent = true;
+	<Take p_noun>;
+!	PerformAction(##Take, p_noun);
+	keep_silent = _ks;
+	if (p_noun notin player) rtrue;
+	rfalse;
+];
+
+#Ifndef NO_PLACES;
+[ PlacesSub _i;
+	print "You have visited:^";
+	objectloop(_i has visited) {
+		if(parent(_i) == 0 && _RoomLike(_i)) {
+#Ifdef OPTIONAL_DARKNESS;
+			if(_i == thedark) continue;
+#Endif;
+			print "- ", (name) _i; new_line;
+		}
+	}
+];
+
+[ ObjectsSub _i _j _f;
+	print "Objects you have handled: ";
+	objectloop (_i has moved && _ObjectLike(_i)) {
+		_j = parent(_i);
+		if(_f == 0) new_line;
+		_f++;
+		print "- ", (the) _i, "   ";
+		if (_j == player) {
+			if (_i has worn) {
+				print "(worn)";
+			} else {
+				print "(held)";
+			}
+		} else if(_j == 0) print "(lost)";
+		else if(_j has animate) print "(given away)";
+		else if(_j has visited && parent(_j)==0) print "(in ", (name) _j, ")";
+		else if(_j has container) print "(inside ", (the) _j, ")";
+		else if(_j has supporter) print "(on ", (the) _j, ")";
+		else if(_j has enterable) print "(in ", (the) _j, ")";
+		else print "(lost)";
+		new_line;
+	}
+	if(_f == 0) "none.";
+];
+
+Array g_places static table [
+	T_SET_META
+	##Places
+];
+
+Array g_objects static table [
+	T_SET_META
+	##Objects
+];
+
+#Endif; ! NO_PLACES
+
+[ PlugInSub;
+	"Er... what ?";
+];
+
+[ DrillSub;
+	if(Drill notin player)
+		"With what ?";
+	if(Drill hasnt general)
+		"You press the button but nothing happens.";
+	"You drill wildly all over the place.";
+];
+
+[ DrinkSub;
+	if(noun == 0) {
+		if(Wine in player)
+			<<Drink Wine>>;
+	}
+	"You have nothing to drink !!";
+];
+
+[ UseSub x;
+	if(noun notin player)
+		"You are not holding ", (the) noun, ".";
+	if(noun == SmallKey or LargeKey or LockPick) {
+		if(TestScope(LabDoor)) x = LabDoor;
+		if(TestScope(LoungeDoor)) x = LoungeDoor;
+		if(TestScope(ExitDoor)) x = ExitDoor;
+		if(x) {
+			if(x has locked)
+				<<Unlock x>>;
+			"The door isn't locked.";
+		}
+	}
+	if(noun == Drill && location == LabNorth)
+		<<Drill LabDoor>>;
+	if(noun == Knife)
+		"Ok. You carve your initials into a wall.";
+	"Uuungh??? How do you do that ??";
+];
+
+Array g_quit static table [
+	T_SET_META
+	##Quit
+];
+
+Array g_restart static table [
+	T_SET_META
+	##Restart
+];
+
+Array g_save static table [
+	T_SET_META
+	##Save
+];
+
+Array g_restore static table [
+	T_SET_META
+	##Restore
+];
+
+Array g_questionmark static table [
+	T_SET_META
+	##ShowVerbs
+];
+
+Array g_wait static table [
+	##Wait
+];
+
+#Ifdef OPTIONAL_LOOKMODE;
+Array g_look static table [
+	##Look
+	##LookMode 'brief'
+	##LookMode 'normal'
+	##LookMode 'superbrief'
+	##LookMode 'short'
+	##LookMode 'verbose'
+	##LookMode 'long'
+	##Examine 'at' T_NOUN
+];
+#Ifnot;
+Array g_look static table [
+	##Look
+	##Examine 'at' T_NOUN
+];
+#Endif;
+
+Array g_take static table [
+	##Take T_NOUN
+	##TakeAllBut T_ALL
+	##TakeAllBut T_ALL T_BUT T_NOUN
+!	##Disrobe 'off' T_NOUN
+];
+
+Array g_get static table [
+	##Take T_NOUN
+	##TakeAllBut T_ALL
+	##TakeAllBut T_ALL T_BUT T_NOUN
+	##Enter 'on' T_NOUN
+!	##Exit 'off' T_NOUN
+!	##Exit 'out' 'of' T_NOUN
+];
+
+!Array g_exit static table [
+!	##Exit
+!	##Exit T_NOUN
+!];
+
+!Array g_wear static table [
+!	##Wear T_NOUN
+!];
+
+!Array g_disrobe static table [
+!	##Disrobe T_NOUN
+!];
+
+Array g_open static table [
+	##Open T_NOUN
+];
+
+Array g_close static table [
+	##Close T_NOUN
+];
+
+Array g_lock static table [
+!	##Lock T_NOUN 'with' T_SECOND
+	##Lock T_NOUN
+];
+
+Array g_unlock static table [
+!	##Unlock T_NOUN 'with' T_SECOND
+	##Unlock T_NOUN
+];
+
+!Array g_switch static table [
+!	##SwitchOn T_NOUN
+!	##SwitchOn 'on' T_NOUN
+!	##SwitchOn T_NOUN 'on'
+!	##SwitchOff 'off' T_NOUN
+!	##SwitchOff T_NOUN 'off'
+!];
+
+!Array g_turn static table [
+!	##Turn T_NOUN
+!	##SwitchOn 'on' T_NOUN
+!	##SwitchOn T_NOUN 'on'
+!	##SwitchOff 'off' T_NOUN
+!	##SwitchOff T_NOUN 'off'
+!];
+
+!Array g_push static table [
+!	##Push T_NOUN
+!];
+
+!Array g_pull static table [
+!	##Pull T_NOUN
+!];
+
+Array g_drop static table [
+	##Drop T_NOUN
+	##DropAllBut T_ALL
+	##DropAllBut T_ALL T_BUT T_NOUN
+!	##Insert T_NOUN 'in' T_SECOND
+!	##Insert T_NOUN 'into' T_SECOND
+!	##ThrowAt T_NOUN 'at' T_SECOND
+!	##ThrowAt T_NOUN 'onto' T_SECOND
+];
+
+!Array g_insert static table [
+!	##Insert T_NOUN 'in' T_SECOND
+!	##Insert T_NOUN 'into' T_SECOND
+!];
+
+!Array g_put static table [
+!	##Insert T_NOUN 'in' T_SECOND
+!	##Insert T_NOUN 'into' T_SECOND
+!	##PutOn T_NOUN 'on' T_SECOND
+!];
+
+Array g_invent static table [
+	T_SET_META
+	##Invent
+];
+
+Array g_examine static table [
+	##Examine T_NOUN
+	##Search T_TOPIC
+];
+
+Array g_search static table [
+	##Search
+	##Search T_TOPIC
+];
+
+Array g_go static table [
+	##Go T_DIRECTION
+];
+
+Array g_enter static table [
+	##Enter
+	##Enter T_NOUN
+];
+
+!Array g_climb static table [
+!	##Climb T_NOUN
+!	##Climb
+!];
+
+!Array g_ask static table [
+!	##Ask T_NOUN 'about' T_TOPIC
+!];
+
+!Array g_tell static table [
+!	##Tell T_NOUN 'about' T_TOPIC
+!];
+
+!Array g_answer static table [
+!	##Answer T_TOPIC 'to' T_NOUN
+!	##Answer T_TOPIC
+!];
+
+!Array g_give static table [
+!	##Give T_SECOND 'to' T_NOUN
+!	##Give T_NOUN T_SECOND
+!];
+
+!Array g_show static table [
+!	##Show T_SECOND 'to' T_NOUN
+!	##Show T_NOUN T_SECOND
+!];
+
+!Array g_attack static table [
+!	##Attack T_NOUN
+!	##Attack T_NOUN 'with' T_SECOND
+!];
+
+!Array g_burn static table [
+!	##Burn T_NOUN
+!	##Burn T_NOUN 'with' T_SECOND
+!];
+
+Array g_cut static table [
+	##Cut
+	##Cut T_TOPIC
+!	##Attack T_NOUN 'with' T_SECOND
+];
+
+!Array g_tie static table [
+!	##Tie T_NOUN
+!	##Tie T_NOUN 'to' T_SECOND
+!];
+
+Array g_score static table [
+	##Score
+];
+
+#Ifdef OPTIONAL_FULL_SCORE;
+Array g_fullscore static table [
+	##FullScore
+	##FullScore 'score'
+];
+#Endif;
+
+Array g_plug static table [
+	##PlugIn T_NOUN
+	##PlugIn 'in' T_NOUN
+];
+
+Array g_drill static table [
+	##Drill
+	##Drill T_NOUN
+];
+
+Array g_drink static table [
+	##Drink
+	##Drink T_NOUN
+];
+
+Array g_pick static table [
+	##Open T_NOUN
+	##Open 'lock' 'of' T_NOUN
+	##Take 'up' T_NOUN
+];
+
+Array g_use static table [
+	##Use T_NOUN
+];
+
+Array g_help static table [
+	##Help
+];
+
+Array g_about static table [
+	##About
+];
+
+#Ifdef OPTIONAL_SCRIPT;
+
+Global transcript_mode = false;        ! true when game scripting is on
+Global xcommsdir = false;              ! true if command recording is on
+
+[ ScriptOnSub;
+	transcript_mode = (HDR_GAMEFLAGS-->0) & 1;
+	if (transcript_mode) "Transcripting is already on.";
+	@output_stream 2;
+	if (((HDR_GAMEFLAGS-->0) & 1) == 0) "Attempt to begin transcript failed.";
+	print "Start of a transcript of^";
+	Banner();
+	transcript_mode = true;
+];
+
+[ ScriptOffSub;
+	transcript_mode = ((HDR_GAMEFLAGS-->0) & 1);
+	if (transcript_mode == false) "Transcripting is already off.";
+	print "^End of transcript.^";
+	@output_stream -2;
+	if ((HDR_GAMEFLAGS-->0) & 1) "Attempt to end transcript failed.";
+	transcript_mode = false;
+];
+
+[ CommandsOnSub;
+	@output_stream 4;
+	xcommsdir = 1;
+	"[Command recording on.]";
+];
+
+[ CommandsOffSub;
+	if (xcommsdir == 1) @output_stream -4;
+	xcommsdir = 0;
+	"[Command recording off.]";
+];
+
+[ CommandsReadSub;
+	@input_stream 1;
+	xcommsdir = 2;
+	"[Replaying commands.]";
+];
+
+Array g_noscript static table [
+	T_SET_META
+	##ScriptOff
+];
+
+Array g_script static table [
+	T_SET_META
+	##ScriptOn
+	##ScriptOn 'on'
+	##ScriptOff 'off'
+];
+
+Array g_recording static table [
+	T_SET_META
+	##CommandsOn
+	##CommandsOn 'on'
+	##CommandsOff 'off'
+];
+
+Array g_replay static table [
+	T_SET_META
+	##CommandsRead
+];
+
+#Endif;
+
+
+#Ifdef DEBUG;
+
+Global scope_cnt;
+
+[ _ScopeSubHelper p_obj;
+	print scope_cnt++,": ", (a) p_obj, " (", p_obj, ")";
+	if(ObjectIsUntouchable(p_obj, true)) print " [untouchable]";
+	new_line;
+];
+
+[ ScopeSub;
+	scope_cnt = 1;
+	LoopOverScope(_ScopeSubHelper, noun);
+	if(scope_cnt < 2) "Nothing in scope.^";
+];
+
+[ PurloinSub;
+	if(noun == player || IndirectlyContains(noun, player)) return MSG_ABSURD;
+
+	move noun to player;
+	scope_modified = true;
+	update_moved = true;
+	"Purloined ", (the) noun, ".";
+];
+
+[ GoNearSub _obj _p;
+	_obj = noun;
+	while((_p = parent(_obj)) ~= 0) _obj = _p;
+	if(_obj == noun) print_ret (The) noun, " is not in anything!";
+	PlayerTo(_obj);
+];
+
+[ _TreeSubHelper p_parent p_indent _x _i;
+	objectloop(_x in p_parent) {
+		for(_i = 0 : _i < p_indent : _i++) print "  ";
+		print (a) _x, " (", _x, ")^";
+		if(child(_x)) _TreeSubHelper(_x, p_indent + 1);
+	}
+];
+
+Constant _REAL_LOCATION_TEXT " *** real_location ***";
+
+[ TreeSub p_real_location _p _num;
+	if(noun == 0) {
+		if(consult_from) {
+			_num = TryNumber(consult_from);
+			if(_num > 4 && _num <= top_object)
+				noun = _num;
+			else
+				"That doesn't seem to be an object.";
+		} else
+			noun = real_location;
+	}
+
+	if(noun in nothing)
+		print (name) noun;
+	else
+		print (a) noun;
+	print " (", noun, ")";
+	_p = parent(noun);
+	if(_p) {
+		if(_p has supporter)
+			print " on";
+		else
+			print " in";
+		print " ~", (name) _p, "~ (", _p, ")";
+	}
+	if(noun == p_real_location) {
+#Iftrue #version_number > 3;
+		style bold;
+#Endif;
+		print (string) _REAL_LOCATION_TEXT;
+#Iftrue #version_number > 3;
+		style roman;
+#Endif;
+	}
+	new_line;
+	_TreeSubHelper(noun, 1);
+];
+
+[ ForestSub;
+	for(noun=5 : noun<= top_object: noun++)
+		if(noun in nothing)
+			TreeSub(real_location);
+];
+
+[ _GotoRoomsHelper p_return_first _obj _first _i _j _k _m _n _t _count 
+		_first_typed_char _first_typed_char_upcase _last_start_pos;
+	! p_return_first = true: return the first matching room
+	! p_return_first = false: print all matching rooms
+	_t = _GotoSubBuffer + 2;
+	if(consult_from) {
+		_first = WordAddress(consult_from);
+		if(_first->0 == '*') _first++; ! Ignore '*' at start of search string
+		_i = consult_from + consult_words - 1;
+		_count = WordAddress(_i) + WordLength(_i) - _first;
+		if(_first->(_count-1) == '*') _count--;  ! Ignore '*' at end of search string
+		_first_typed_char = _first->0;
+		_first_typed_char_upcase = _first_typed_char;
+		if(_first_typed_char_upcase < 123 && _first_typed_char_upcase > 96) {
+			_first_typed_char_upcase = _first_typed_char_upcase - 32;
+		}
+		
+	}
+	_obj=5;
+!	for(_obj=Directions + 1 : _obj<= top_object: _obj++)
+._check_next_obj;
+		if(_RoomLike(_obj)) {
+
+			if(_count > 0) {
+				@output_stream 3 _GotoSubBuffer;
+				print (name) _obj;
+				@output_stream -3;
+				_k = _GotoSubBuffer-->0;
+#IfTrue RUNTIME_ERRORS > RTE_MINIMUM;
+				if(_k > GOTOSUB_BUFFER_SIZE) {
+					_RunTimeError(ERR_BUFFER_OVERRUN, _obj);
+					rtrue;
+				}
+#Endif;
+				_last_start_pos = _k - _count;
+
+				! Check if search string is part of room name
+				_j = 0;
+				!for(_j=0:_j<=_last_start_pos:_j++) {
+._match_loop;
+					if(_t->_j == _first_typed_char or _first_typed_char_upcase) {
+						! Found a match for first character
+						if(_count == 1) jump _found_match;
+						_m = _count - 1;
+						_i = 1;
+						_n = _j + 1;
+!							for(_i=1,_n=_j+1:_i<_count:_i++,_n++) {
+._match_next_char;
+							_k = _t->_n;
+							if(_k < 91 && _k > 64)
+								_k = _k + 32;
+							if(_k ~= _first->_i) {
+								jump _leave_inner_match_loop;
+							}
+							_n++;
+							@inc_chk _i _m ?~_match_next_char;
+!							}
+						jump _found_match;
+._leave_inner_match_loop;
+					}
+					@inc_chk _j _last_start_pos ?~_match_loop;
+!				}
+				jump _end_of_obj_loop;
+			} 
+._found_match;		
+			if(p_return_first)
+				return _obj;
+			print (name) _obj, " (", _obj, ")";
+			if(_obj == real_location) {
+#Iftrue #version_number > 3;
+				style bold;
+#Endif;
+				print (string) _REAL_LOCATION_TEXT;
+#Iftrue #version_number > 3;
+				style roman;
+#Endif;
+			}
+			new_line;
+		}
+._end_of_obj_loop;
+		@inc_chk _obj top_object ?~_check_next_obj;
+	return false;
+];
+
+Default GOTOSUB_BUFFER_SIZE 80;
+
+Array _GotoSubBuffer --> (1 + (GOTOSUB_BUFFER_SIZE + 1)/2); ! Add an extra word of constant has odd value
+
+[ GotoSub _obj;
+	if(consult_words == 1) {
+		_obj = TryNumber(consult_from);
+		if(_obj > 0) {
+			if(_RoomLike(_obj))
+				jump _gotoObj;
+			jump _not_a_room;
+		}
+	}
+	_obj = _GotoRoomsHelper(true);
+	if(_obj == 0)
+		jump _not_a_room;
+._gotoObj;
+	PlayerTo(_obj);
+	rtrue;
+._not_a_room;
+	"That doesn't seem to be a room.";
+];
+
+[ RoomsSub;
+	_GotoRoomsHelper();
+];
+
+[ ActionsOnSub;   debug_flag = debug_flag | 2;  "[Action listing on.]"; ];
+
+[ ActionsOffSub;  debug_flag = debug_flag & 13; "[Action listing off.]"; ];
+
+[ RoutinesOnSub;  debug_flag = debug_flag | 1;  "[Message listing on.]"; ];
+
+[ RoutinesOffSub; debug_flag = debug_flag & 14; "[Message listing off.]"; ];
+
+[ TimersOnSub;    debug_flag = debug_flag | 4;  "[Timers listing on.]"; ];
+
+[ TimersOffSub;   debug_flag = debug_flag & 11; "[Timers listing off.]"; ];
+
+Array g_scope static table [
+	T_SET_META
+	##Scope
+];
+
+Array g_purloin static table [
+	T_SET_META
+	##Purloin T_NOUN
+];
+
+Array g_gonear static table [
+	T_SET_META
+	##GoNear T_NOUN
+];
+
+Array g_tree static table [
+	T_SET_META
+	##Tree T_NOUN
+	##Tree T_TOPIC
+	##Tree
+];
+
+Array g_forest static table [
+	T_SET_META
+	##Forest
+];
+
+Array g_goto static table [
+	T_SET_META
+	##Goto T_TOPIC
+];
+
+Array g_rooms static table [
+	T_SET_META
+	##Rooms
+	##Rooms T_TOPIC
+];
+
+Array g_actions static table [
+	T_SET_META
+	##ActionsOn
+	##ActionsOn 'on'
+	##ActionsOff 'off'
+];
+
+Array g_routines static table [
+	T_SET_META
+	##RoutinesOn
+	##RoutinesOn 'on'
+	##RoutinesOff 'off'
+];
+
+Array g_timers static table [
+	T_SET_META
+	##TimersOn
+	##TimersOn 'on'
+	##TimersOff 'off'
+];
+
+#Endif;
+
+
+! ####################################
+! Verb grammar tables
+! ####################################
+
+! Note: if your game uses about 100+ bytes of array space in dynamic memory,
+! the arrays below can be moved to static memory. They have to stay together,
+! so either move all of them, or none of them.
+! This has to do with https://intfiction.org/t/squashed-globals-in-z-code/72785
+
+Array verb_grammar -->
+	'inventory'    g_invent
+	'i//'          g_invent
+	'things'       g_invent
+	'go'           g_go
+	'take'         g_take
+	'get'          g_get
+	'open'         g_open
+	'close'        g_close
+	'lock'         g_lock
+	'unlock'       g_unlock
+	'drop'         g_drop
+	'throw'        g_drop
+!	'insert'       g_insert
+!	'put'          g_put
+!	'push'         g_push
+!	'pull'         g_pull
+	'examine'      g_examine
+	'x//'          g_examine
+	'read'         g_examine
+	'search'       g_search
+!	'climb'        g_climb
+	'look'         g_look
+	'l//'          g_look
+!	'switch'       g_switch
+!	'wear'         g_wear
+!	'disrobe'      g_disrobe
+!	'turn'         g_turn
+	'enter'        g_enter
+!	'exit'         g_exit
+!	'leave'        g_exit
+!	'ask'          g_ask
+!	'tell'         g_tell
+!	'answer'       g_answer
+!	'say'          g_answer
+!	'give'         g_give
+!	'show'         g_show
+!	'burn'         g_burn
+!	'light'        g_burn
+	'cut'          g_cut
+!	'tie'          g_tie
+!	'attach'       g_tie
+!	'fasten'       g_tie
+!	'attack'       g_attack
+!	'kill'         g_attack
+!	'hit'          g_attack
+	'plug'         g_plug
+	'plugin'       g_plug
+	'connect'      g_plug
+	'drill'        g_drill
+	'drink'        g_drink
+	'pick'         g_pick
+	'use'          g_use
+	'help'         g_help
+	'?//'          g_questionmark
+	'verbs'        g_questionmark
+	'about'        g_about
+	'wait'         g_wait
+	'score'        g_score
+	'z//'          g_wait
+	'save'         g_save
+	'restore'      g_restore
+	'restart'      g_restart
+	'quit'         g_quit
+	'q//'          g_quit
+	'end'          g_quit
+;
+	
+#Ifdef OPTIONAL_FULL_SCORE;
+Array _full_score_grammar -->
+	'full'         g_fullscore
+	'fullscore'    g_fullscore;
+#Endif;
+
+#Ifndef NO_PLACES;
+Array _places_grammar -->
+	'places'       g_places
+	'objects'      g_objects;
+#Endif;
+
+#Ifdef OPTIONAL_SCRIPT;
+Array _script_grammar -->
+	'script'       g_script
+	'transscript'  g_script
+	'noscript'     g_noscript
+	'unscript'     g_noscript
+	'recording'    g_recording
+	'replay'       g_replay;
+#Endif;
+
+#Ifdef DEBUG;
+Array _debug_grammar -->
+	'scope'        g_scope
+	'purloin'      g_purloin
+	'gonear'       g_gonear
+	'tree'         g_tree
+	'forest'       g_forest
+	'goto'         g_goto
+	'rooms'        g_rooms
+	'actions'      g_actions
+	'routines'     g_routines
+	'timers'       g_timers
+	'daemons'      g_timers
+;
+#Endif;
+
+Array _verb_grammar_end -->
+	0 0; ! This marks the end of the table
+
+! ####################################
+!  Supporting routines
+! ####################################
+
+[ YesOrNo n;
+	for (::) {
+		_ReadPlayerInput(true, true);
+		n = parse2 -> 1;
+		parse2 -> 1 = 0;
+		if(n == 1) {
+			! one word reply
+			n = parse2 --> 1;
+			if(n == 'yes' or 'y//') rtrue;
+			if(n == 'no' or 'n//') rfalse;
+		}
+		PrintMsg(MSG_YES_OR_NO);
+	}
+];
+
+[ IsorAre p_obj;
+	if (p_obj has pluralname || p_obj == player) print "are"; else print "is";
+];
+
+[ CObjIs p_obj;
+	print (The) p_obj, " ", (isorare) p_obj;
+];
+
+[ ItorThem p_obj;
+	if (p_obj == player)		{ print "yourself"; rtrue; }
+	if (p_obj has pluralname)	{ print "them"; rtrue; }
+	if (p_obj has animate) {
+		if (p_obj has female)	{ print "her"; rtrue; }
+		if (p_obj hasnt neuter)	{ print "him"; rtrue; }
+	}
+	print "it";
+];
+
+[ EndOfGame;
+	_UpdateScoreOrTime();
+	@new_line;
+	if(deadflag == GS_QUIT) @quit;
+#Iftrue #version_number > 3;
+	style bold;
+#Endif;
+	print "^  *** ";
+	if(deadflag == GS_WIN) PrintMsg(MSG_YOU_HAVE_WON);
+	else if(deadflag == GS_DEAD) PrintMsg(MSG_YOU_HAVE_DIED);
+#Ifdef DeathMessage;
+	else if(deadflag >= GS_DEATHMESSAGE) DeathMessage();
+#Endif;
+	print " ***^^";
+#Iftrue #version_number > 3;
+	style roman;
+#Endif;
+#Ifndef NO_SCORE;
+	<Score>;
+#Endif;
+	for(::) {
+		PrintMsg(MSG_RESTART_RESTORE_OR_QUIT);
+		_ReadPlayerInput(true);
+		verb_word = parse-->1;
+		if(verb_word == 'restart') @restart;
+		if(verb_word == 'restore') <Restore>;
+#Ifdef Amusing;
+		if(AMUSING_PROVIDED == 0 && deadflag == 2 && verb_word == 'amusing') Amusing();
+#Endif;
+		if(verb_word == 'quit') @quit;
+#IfDef OPTIONAL_FULL_SCORE;
+		if(verb_word == 'full') <FullScore>;
+#EndIf;
+	}
+];
+
+! ####################################
+!  Messages
+! ####################################
+
+Constant MSG_DONT_UNDERSTAND 10;
+Constant MSG_PROMPT 11;
+Constant MSG_OK 100;
+Constant MSG_DOOR_CLOSED 101;
+Constant MSG_TAKE_BELONGS 102;
+Constant MSG_TAKE_PART_OF 103;
+Constant MSG_OBJ_NOT_OPEN 104;
+Constant MSG_NOT_HOLDING 105;
+Constant MSG_ARE_YOU_SURE 106;
+Constant MSG_YES_OR_NO 107;
+Constant MSG_MISSING_NOUN 108;
+Constant MSG_EXIT 109;
+Constant MSG_AUTO_TAKE 110;
+#Ifndef NO_SCORE;
+Constant MSG_PARSER_NEW_SCORE 111;
+#Endif;
+Constant MSG_SCORE_DEFAULT 112;
+#Ifdef OPTIONAL_FULL_SCORE;
+Constant MSG_FULLSCORE_START 113;
+Constant MSG_FULLSCORE_END 114;
+#Endif;
+Constant MSG_YOU_HAVE_WON 115;
+Constant MSG_YOU_HAVE_DIED 116;
+Constant MSG_RESTART_RESTORE_OR_QUIT 117;
+Constant MSG_TAKEN 118;
+Constant MSG_DROPPED 119;
+
+Constant MSG_NO_MATCHING_OBJECT "I can't see what you're referring to.";
+Constant MSG_BE_MORE_SPECIFIC "You have to be more specific.";
+Constant MSG_FAILED "Failed.";
+Constant MSG_ABSURD "That's absurd!";
+Constant MSG_FUTILE "That seems futile.";
+!Constant MSG_NOT_POLITE "That wouldn't be very polite.";
+!Constant MSG_UNKNOWN_VERB "I don't know that verb.";
+Constant MSG_NO_TOPIC "That sentence seems to lack a clear topic.";
+Constant MSG_IS_STATIC "It's fixed in place.";
+!Constant MSG_NOTHING_HAPPENS "Nothing happens.";
+!Constant MSG_NOT_SWITCHABLE "That's not something you can switch.";
+Constant MSG_NOT_LOCKABLE "That doesn't even seem lockable.";
+!Constant MSG_TELL_ME_HOW "You'd have to tell me how to do that.";
+!Constant MSG_DOESNT_FIT_LOCK "That doesn't fit the lock.";
+!Constant MSG_WHICH_KEY "You'd need to tell me which key to use.";
+Constant MSG_TAKE_NOT_AVAILABLE "That's not available.";
+!Constant MSG_ONLY_ANIMATE "You can only do that to something animate.";
+!Constant MSG_NO_REPLY "There is no reply.";
+!Constant MSG_GIVE_DEFAULT "Your offer is quietly ignored.";
+!Constant MSG_ATTACK_DEFAULT "Violence isn't the answer here.";
+!Constant MSG_ACHEIVE_NOTHING "You would achieve nothing by this.";
+#Ifdef OPTIONAL_DARKNESS;
+Constant MSG_NOW_DARK "It's now completely dark.";
+Constant MSG_ITS_DARK "But it's dark.";
+#Endif;
+
+#Ifdef OPTIONAL_FULL_SCORE;
+#Ifdef OPTIONAL_SCORED;
+#Ifndef MSG_FULLSCORE_OBJECTS;
+Constant MSG_FULLSCORE_OBJECTS "finding sundry items";
+#Endif;
+#Ifndef MSG_FULLSCORE_ROOMS;
+Constant MSG_FULLSCORE_ROOMS "visiting various places";
+#Endif;
+#Endif;
+#Ifndef MSG_FULLSCORE_ACTIONS;
+Constant MSG_FULLSCORE_ACTIONS "performing noteworthy actions";
+#Endif;
+#Endif;
+
+[ _PrintMsg p_msg p_arg_1 p_arg_2;
+	if(IsAString(p_msg))
+		print_ret (string) p_msg;
+	switch(p_msg) {
+	MSG_DONT_UNDERSTAND:
+		"I didn't understand that sentence.";
+	MSG_PROMPT: 
+		print "What do you want to do? "; rtrue;
+	MSG_OK: 
+		"Ok.";
+	MSG_AUTO_TAKE:
+		"(first taking ", (the) p_arg_1, ")";
+	MSG_TAKEN:
+		"Ok. You've taken ", (the) noun, ".";
+	MSG_DROPPED:
+		"Ok. You've dropped ", (the) noun, ".";
+	MSG_NOT_HOLDING:
+		"You're not holding ", (the) p_arg_1, ".";
+	MSG_DOOR_CLOSED:
+		"You hit your head against ", (the) p_arg_1, " as you attempt this.";
+	MSG_TAKE_BELONGS:
+		! p_arg_1 = the object that is held by p_arg_2
+		"That seems to belong to ", (the) p_arg_2, ".";
+	MSG_TAKE_PART_OF:
+		! p_arg_1 = the object that is part of p_arg_2
+		"That seems to be part of ", (the) p_arg_2, ".";
+	MSG_OBJ_NOT_OPEN:
+	! p_arg_1 = the object which isn't open.
+		print_ret (CObjIs) p_arg_1, "n't open.";
+	MSG_MISSING_NOUN:
+		"You mean ~",(string) p_arg_1," *something*~?";
+	MSG_EXIT:
+		"You'd need to leave ",(the) p_arg_1," first.";
+#Ifndef NO_SCORE;
+	MSG_PARSER_NEW_SCORE:
+		! p_arg_1 = the old score
+		print "^[The score has just gone ";
+		if(p_arg_1 < score) {
+			p_arg_2 = score - p_arg_1;
+			print "up";
+		} else {
+			p_arg_2 = p_arg_1 - score;
+			print "down";
+		}
+		print " by ", p_arg_2, " point";
+		if(p_arg_2 > 1) print "s";
+		".]";
+#Endif;
+	MSG_SCORE_DEFAULT:
+#Ifdef NO_SCORE;
+		"There is no score in this game.";
+#Ifnot;
+		if (deadflag) print "In that game you"; else print "You have so far";
+		print " scored ", score, " out of a possible ", MAX_SCORE, ", in ", turns, " turn";
+		if(turns ~= 1) print "s";
+		rtrue;
+#Endif;
+#IfDef OPTIONAL_FULL_SCORE;
+	MSG_FULLSCORE_START:
+		print "The score ";
+		if(deadflag) print "wa"; else print "i";
+		"s made up as follows:";
+	MSG_FULLSCORE_END:
+		"total (out of ", MAX_SCORE, ")";
+#EndIf;
+	MSG_ARE_YOU_SURE:
+		print "Are you sure? "; rtrue;
+	MSG_YES_OR_NO:
+		print "Please answer yes or no: "; rtrue;
+	MSG_YOU_HAVE_WON: ! print and rtrue to avoid newline
+ 		print "You have won";
+ 		rtrue;
+	MSG_YOU_HAVE_DIED: ! print and rtrue to avoid newline
+		print "You have died";
+		rtrue;
+	MSG_RESTART_RESTORE_OR_QUIT:
+		print "^Would you like to RESTART, RESTORE";
+#IfDef OPTIONAL_FULL_SCORE;
+		print ", give the FULL score for that game";
+#EndIf;
+#Ifdef AMUSING_PROVIDED;
+		if(deadflag == GS_WIN) print ", see some suggestions for AMUSING things to do";
+#Endif;
+		print " or QUIT? ";
+		rtrue;
+	}
+#Iftrue RUNTIME_ERRORS > RTE_MINIMUM;
+	_RunTimeError(ERR_UNKNOWN_MSG);
+	print "Value: ", p_msg;
+#Endif;
+];
+
+! ####################################
+!  Parser
+! ####################################
+
+#Ifdef OPTIONAL_PRONOUNS;
+[ _MatchPronoun p_word _noun;
+	! check for pronouns
+	! Return:
+	! * An object#
+	! * 0: No match
+	! * 1: Match, error message has been assigned
+	switch(p_word) {
+		'it': _noun = itobj;
+		'him': _noun = himobj;
+		'her': _noun = herobj;
+		'them': _noun = themobj;
+		default: rfalse;
+	}
+	if(_noun == 0 || TestScope(_noun) == false) {
+		parser_error = "I don't know what that pronoun refers to.";
+		rtrue;
+	} 
+	return _noun;
+];
+
+[ PronounNotice p_object;
+	if(p_object == 0 or player) return;
+	if(p_object has pluralname) {
+		themobj = p_object;
+	} else if(p_object has animate) {
+		if(p_object has female) herobj = p_object;
+		else if(p_object has neuter) itobj = p_object;
+		else himobj = p_object;
+	} else itobj = p_object;
+	!print "he ", himobj, " she ", herobj, " it ", itobj, "^";
+];
+#Endif; ! OPTIONAL_PRONOUNS
+
+[ DirectionNumber p_word _i;
+	@je p_word 'out' ?_matched_out;
+	@je p_word 'in' ?_matched_in;
+	@je p_word 'd//' 'down' ?_matched_d;
+	@je p_word 'u//' 'up' ?_matched_u;
+	@je p_word 'se' 'southeast' ?_matched_se;
+	@je p_word 'sw' 'southwest' ?_matched_sw;
+	@je p_word 'ne' 'northeast' ?_matched_ne;
+	@je p_word 'nw' 'northwest' ?_matched_nw;
+	@je p_word 'e//' 'east' ?_matched_e;
+	@je p_word 'w//' 'west' ?_matched_w;
+	@je p_word 's//' 'south' ?_matched_s;
+	@je p_word 'n//' 'north' ?_matched_n;
+	
+	rfalse;
+
+._matched_out; @inc _i;
+._matched_in; @inc _i;
+._matched_d; @inc _i;
+._matched_u; @inc _i;
+._matched_sw; @inc _i;
+._matched_se; @inc _i;
+._matched_nw; @inc _i;
+._matched_ne; @inc _i;
+._matched_w; @inc _i;
+._matched_e; @inc _i;
+._matched_s; @inc _i;
+._matched_n; @inc _i;
+	return _i;
+];
+
+[ MatchObject p_obj p_wordnum _score _addr _len _input_word _w _found _j _prop;
+#Ifdef OPTIONAL_REACTIVE_PARSE_NAME;
+	if(p_obj has reactive && p_obj provides parse_name) {
+#Ifnot;
+	if(p_obj provides parse_name) {
+#Endif;
+		wn = p_wordnum;
+		_score = 10 * p_obj.parse_name();
+	} else {
+		_prop = longnouns;
+		if(p_obj.&nouns)
+			_prop = nouns;
+		_addr = p_obj.&_prop;
+		if(_addr) {
+			_len = p_obj.#_prop / 2;
+!				print "LEN IS ", _len, "^";
+			for(_input_word=p_wordnum: _input_word<=num_words: _input_word++) {
+				_w = parse-->(_input_word + _input_word - 1);
+				_found = false;
+				for(_j=0: _j<_len: _j++) {
+					if(_addr-->_j == _w) {
+						_found = true;
+						_score = _score + 10;
+						break;
+					}
+				}
+				if(_found == false)
+					break;
+			}
+		}
+	}
+	if(p_obj hasnt concealed)
+		_score = _score + 5;
+	if((action_to_be == ##Take or ##TakeAllBut && p_obj notin player) ||
+		(action_to_be == ##Drop or ##DropAllBut && p_obj in player))
+		_score = _score + 1;
+	return _score;
+];
+
+[ TryParseToken p_token p_next_token _i _j _obj _input_word _w 
+		_score _best_score _the_pointer 
+		_which_object _which_objects;
+	if(unparsed_start > num_words) rfalse; ! No words left in input
+	_w = parse-->(unparsed_start + unparsed_start - 1);
+	if(p_token == T_NOUN or T_SECOND) {
+		! An object
+		_which_object = which_object_noun;
+		if(p_token == T_SECOND)
+			_which_object = which_object_second;
+#Ifdef OPTIONAL_PRONOUNS;
+		_i = _MatchPronoun(_w);
+		@je _i 1 ?rfalse; ! Got a match, but it didn't work out
+		if(_i > 1) {
+			_which_object->0 = 1;
+			_which_object->1 = _i;
+!			_best_obj = _i;
+			_best_score = 1;
+			jump _done_noun;
+		}	
+#Endif;
+		_the_pointer = unparsed_start;
+		while(_the_pointer <= num_words &&
+				parse-->(_the_pointer + _the_pointer - 1) == 'the' or 'a//' or 'an')
+			_the_pointer++;
+#Ifdef DEBUG;
+	if(meta) {
+		_i = 5; p_next_token = top_object;
+	} else {
+		_i = 0; p_next_token = scope_objects - 1;
+	}
+._check_next_object;
+		if(meta) _obj = _i; else _obj = scope->_i;
+#Ifnot;
+	@jz scope_objects ?rfalse; ! No objects in scope so no match
+	_i = 0;
+	p_next_token = scope_objects - 1;
+._check_next_object;
+		_obj = scope->_i;
+#Endif;
+
+!		for(_i=0: _i<scope_objects: _i++) {
+			_score = 0;
+!			_obj = scope->_i;
+			_score = MatchObject(_obj, _the_pointer);
+! REMOVED STUFF HERE
+			if(_score > _best_score) {
+				_best_score = _score;
+				_which_objects = 0;
+			}
+			if(_score >= _best_score && _which_objects < MAX_WHICH_OBJECTS) {
+				_which_objects++;
+				_which_object->_which_objects = _obj;
+			}
+		@inc_chk _i p_next_token ?~_check_next_object;
+!		}
+		if(_best_score) {
+			! We have a list of 1+ objects that match, and all
+			! of them have the same score
+
+			if(_which_objects > 1 && _best_score % 10 < 5) {
+				! The best-scoring objects are all concealed!
+				parser_error = MSG_BE_MORE_SPECIFIC;
+				rfalse;
+			}
+			_which_object->0 = _which_objects;
+			! REMOVED DISAMBIG HERE
+			_best_score = (_best_score / 10) + _the_pointer - unparsed_start;
+._done_noun;
+		} else {
+			parser_error = MSG_NO_MATCHING_OBJECT;
+			if(MatchObject(real_location, _the_pointer))
+				parser_error = "You don't need to refer to that.";
+		}
+!		print "NOUN SCORE: ", _best_score, "^";
+	} else if(p_token == T_DIRECTION) {
+		_i = DirectionNumber(_w);
+		if(_i)
+			_best_score = 1;
+		direction = direction_properties_array->_i;
+	} else if(p_token == T_ALL) {
+		if(_w == 'all' or 'everything')
+			_best_score = 1;
+	} else if(p_token == T_BUT) {
+		if(_w == 'but' or 'except')
+			_best_score = 1;
+	} else if(p_token == T_TOPIC) {
+		if(p_next_token == 0) {
+			_best_score = num_words - unparsed_start + 1;
+		} else {
+			for(_input_word=unparsed_start: _input_word<=num_words: _input_word++) {
+				_w = parse-->(_input_word + _input_word - 1);
+				if(_w == p_next_token) {
+					_best_score = _input_word - unparsed_start;
+					break;
+				}
+			}
+		}
+		if(_best_score) {
+			_the_pointer = unparsed_start;
+			_j = unparsed_start + _best_score;
+			while(_the_pointer < _j &&
+					(_obj = parse-->(_the_pointer + _the_pointer - 1)) 
+						== 'the' or 'a//' or 'an') {
+				_the_pointer++;
+			}
+			if(_the_pointer < _j) {
+				first_topic_word = _obj;
+				consult_from = unparsed_start; ! _the_pointer;
+				consult_words = _best_score;
+			} else {
+				! Looked like we had found a topic, but it was just nonsense words
+				_best_score = 0;
+				parser_error = MSG_NO_TOPIC;
+			}
+		}
+	} else {
+		! A specific word
+		if(_w == p_token)
+			_best_score = 1;
+	}
+!	print "_best_score for token ", p_token, " is ", _best_score, "^";
+	return _best_score;
+];
+
+[ TryParse p_token_1 p_token_2 p_token_3 _len;
+	noun = 0;
+	second = 0;
+	which_object_noun->0 = 0;
+	which_object_second->0 = 0;
+	direction = 0;
+	first_topic_word = 0;
+	consult_from = 0;
+	consult_words = 0;
+	_UpdateScope();
+	unparsed_start = 2;
+	if(p_token_1 == 0) {
+		if(num_words == 1)
+			rtrue;
+	} else {
+		_len = TryParseToken(p_token_1, p_token_2);
+		if(_len < 1) rfalse;
+		if(p_token_2 == 0) {
+!			print "left=", (_len + unparsed_start - 1), " right=",num_words,"^";
+			if(_len + unparsed_start - 1 == num_words) 
+				rtrue;
+			else
+				rfalse;
+		}
+		unparsed_start = unparsed_start + _len;
+		_len = TryParseToken(p_token_2, p_token_3);
+		if(_len < 1) rfalse;
+		if(p_token_3 == 0) {
+			if(_len + unparsed_start - 1 == num_words) 
+				rtrue;
+			else
+				rfalse;
+		}
+		unparsed_start = unparsed_start + _len;
+		_len = TryParseToken(p_token_3, 0);
+		if(_len < 1) rfalse;
+		if(_len + unparsed_start - 1 == num_words) 
+			rtrue;
+		else
+			rfalse;
+	}
+	rfalse;
+];
+
+[ Disambiguate p_token _which_object _which_objects _i _best_obj;
+	! Picks the first object, if disambiguation fails
+	_which_object = which_object_noun;
+	if(p_token == T_SECOND)
+		_which_object = which_object_second;
+	_i = 1; ! an index into which_object
+	_which_objects = _which_object->0;
+	if(_which_objects > 1) {
+		print "Do you mean";
+		for(_i = 1: _i <= _which_objects: _i++) {
+			if(_i == _which_objects) print " or";
+			else if(_i > 1) print ",";
+			print " (", _i, ") ", (the) _which_object->_i;
+		}
+		print "? ";
+		_ReadPlayerInput(true, true);
+		_i = buffer2->1 - 48;
+		if(_i < 1 || _i > _which_objects)
+			_i = 1;
+!			rtrue;
+	}
+	if(_which_objects) {
+		_best_obj = _which_object->_i;
+		if(p_token == T_NOUN)
+			noun = _best_obj;
+		else
+			second = _best_obj;
+	}
+	rfalse;
+];
+
+[ CalcChkSum p_wordnum p_buffer p_parse c i p addr len;
+	p = p_parse + 4 * p_wordnum - 2;
+	addr = p_buffer + p->3;
+	len = p->2;
+	for(i=0: i<len: i++) {
+		c = DICT_FACTOR * c;
+		c = c & $7fff;
+		c = c + addr->i;
+		c = c & $7fff;
+	}
+	if(c < 1024) c = c - 2000;
+	p-->0 = c;
+];
+
+! NOTE: Must have at least 2 vars, so calls with 2 params don't break!
+[ _ReadPlayerInput p_no_prompt p_secondary _result _i _buffer _parse _num_words;
+	_buffer = buffer;
+	_parse = parse;
+	if(p_secondary) {
+		_buffer = buffer2;
+		_parse = parse2;
+	}
+	if(p_no_prompt == 0) PrintMsg(MSG_PROMPT);
+	_buffer->0 = 78;
+	_parse->0 = 19;
+	@sread _buffer _parse;
+	_num_words = _parse->1;
+	if(p_secondary == false)
+		num_words = _num_words;
+	for(_i=1: _i<=_num_words: _i++)
+		CalcChkSum(_i, _buffer, _parse);
+
+	! Set word after last word in parse array to all zeroes, so it won't match any words.
+	_result = _num_words + _num_words + 1;
+	_parse-->_result = 0;
+	_result++;
+	_parse-->_result = 0;
+
+];
+
+[ ParseAndPerformAction _i _max _grammar 
+		_value _token1 _token2 _token3;
+	verb_word = 0;
+	meta = false;
+		
+	if(num_words > 0)
+		verb_word = parse-->1;
+	else
+		"Huh?";
+
+	if(num_words == 1) {
+		if(DirectionNumber(verb_word)) {
+			verb_word = 'go';
+			parse-->3 = parse-->1;
+			parse-->4 = parse-->2;
+			parse-->1 = verb_word;
+			num_words++;
+			parse->1 = num_words;
+		}
+	}
+	_i = 0;
+._next_verb;
+		_token3 = verb_grammar-->_i;
+		@jz _token3 ?_no_match;
+		@je _token3 verb_word ?_match_verb;
+		_i = _i + 2;
+		jump _next_verb;
+._match_verb;
+	_i++;
+	_grammar = verb_grammar-->_i;
+._no_match;
+	if(_grammar == 0) {
+		print "I can't ";
+		for(_token1=0: _token1<parse->4: _token1++)
+			print (char) buffer->((parse->5) +_token1);
+		print ".^";
+!		PrintMsg(MSG_UNKNOWN_VERB);
+		rfalse;
+	}
+
+	parser_error = MSG_DONT_UNDERSTAND;
+	_max = _grammar-->0;
+	_i = 1;
+	if(_grammar-->1 == T_SET_META) {
+		meta = 1;
+		_i++;
+	}
+	
+	while(_i <= _max) {
+		! Read one grammar rule, see if it matches
+		_token1 = 0;
+		_token2 = 0;
+		_token3 = 0;
+		action_to_be = _grammar-->_i;
+		_i++;
+#Iftrue RUNTIME_ERRORS > RTE_MINIMUM;
+		if(action_to_be < 0 || action_to_be > 255) {
+			_RunTimeError(ERR_PARSE_PATTERN);
+			break;
+		}
+#Endif;
+!		print "action = ", action_to_be,"^";
+		_value = _grammar-->_i;
+		if(_i <= _max && (_value < 0 || _value > 255)) { ! Not an action
+			_token1 = _value;
+			_i++;
+			_value = _grammar-->_i;
+			if(_i <= _max && (_value < 0 || _value > 255)) { ! Not an action
+				_token2 = _value;
+				_i++;
+				_value = _grammar-->_i;
+				if(_i <= _max && (_value < 0 || _value > 255)) { ! Not an action
+					_token3 = _value;
+					_i++;
+				}
+			}
+		}
+		if(TryParse(_token1, _token2, _token3)) {
+			Disambiguate(T_NOUN);
+			Disambiguate(T_SECOND);
+			<(action_to_be) noun second>;
+#Ifdef OPTIONAL_PRONOUNS;
+			PronounNotice(noun);
+#Endif;
+			rtrue;
+		}
+	}
+
+	PrintMsg(parser_error);
+
+	rfalse; ! Returning false = No action was performed
+];
+

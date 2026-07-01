@@ -1,0 +1,368 @@
+!% -~S
+!% $OMIT_UNUSED_ROUTINES=1
+!% $ZCODE_LESS_DICT_DATA=1
+!% $LONG_DICT_FLAG_BUG=0
+!% $ZCODE_COMPACT_GLOBALS=1
+!% $MAX_ABBREVS=96
+!% $ZCODE_MAX_INLINE_STRING=1200
+!% $TRANSCRIPT_FORMAT=1
+!!% $OMIT_SYMBOL_TABLE=1 ! Saves space, only possible without DEBUG mode
+
+Include "abbrev.h";
+
+! ####################################
+!  Game constants
+! ####################################
+
+Constant Story	  "SchoolAdventure";
+Constant Headline   "^An interactive escape story^(Type VERBS to see supported verbs, ABOUT for credits)^";
+Constant NO_SCORE;
+Constant NO_PLACES;
+
+Release 3;
+Serial "260701";
+
+! Get your own unique IFID for your game at https://www.tads.org/ifidgen/ifidgen
+Array UUID_ARRAY string "UUID://FBB1AC14-E3F7-46D1-AD10-555840005887//"; 
+#Ifdef UUID_ARRAY; #Endif;
+
+
+!Constant OPTIONAL_DARKNESS;
+!Constant OPTIONAL_LOOKMODE;
+Constant OPTIONAL_PRONOUNS;
+Constant OPTIONAL_REACTIVE_PARSE_NAME;
+!Constant OPTIONAL_SCRIPT;
+Constant MAX_TIMERS 2;
+Constant MAX_SCOPE 13;
+
+! Scoring
+!Constant NO_SCORE;
+!Constant MAX_SCORE = ;
+!Constant OPTIONAL_FULL_SCORE;
+!Constant OPTIONAL_SCORED;
+!Constant ROOM_SCORE = ;
+!Constant OBJECT_SCORE = ;
+!Constant TASKS_PROVIDED; ! See DM4 for what else you need to define for this
+
+!Constant STATUSLINE_SCORE; Statusline score;
+Constant STATUSLINE_TIME; Statusline time;
+
+!Constant RUNTIME_ERRORS = 0; ! 0, 1 or 2. 0 = smallest file, 2 = most info
+
+Constant INITIAL_LOCATION_VALUE = LabNorth;
+
+![ DeathMessage;
+!];
+
+! ####################################
+!  Library initialization
+! ####################################
+
+Include "nail.h";
+
+! ####################################
+!  Game globals, properties etc
+! ####################################
+
+
+! ####################################
+!  Dictionary
+! ####################################
+
+! Set constant names for dictionary words we want to name explicitly
+! 'to' = W_TO_WORD
+! '?//' = W_QUESTIONMARK
+
+Include "generated_dictionary.h";
+
+! ####################################
+!  Parser, actions and grammar
+! ####################################
+
+Include "generated_parser.inf";
+
+! ####################################
+!  Game objects
+! ####################################
+
+[ ByeBye;
+	deadflag = GS_DEAD;
+	StopTimer(Knife);
+	StopDaemon(player);
+	"You are now dead. It was nice getting to know you. :-)";
+];
+
+
+Object selfobj "yourself"
+	with nouns 'me' 'myself' 'yourself',
+	daemon [;
+		if(turns > 39) {
+			print  "^-----^
+				Without warning, there's a blast and the school collapses around you. 
+				A metal beam lands on you, pinning you to the floor. As your vision 
+				fades, you see a growing puddle of red.^^";
+			ByeBye();
+		}
+	],
+	has animate proper transparent;
+
+! Location 1
+Object LabNorth "Workshop, North"
+	with 
+		description [;
+			print "You are in the northern part of the workshop. It's 
+				messy here. You can see an electrical outlet and a ";
+				if(LabDoor has locked) print "locked ";
+				"door to the east.";
+		],
+		e_to LabDoor,
+		s_to LabSouth;
+
+Object -> ElectricalOutlet "electrical outlet"
+	with
+		nouns 'electrical' 'outlet',
+		describe 2,
+	has static;
+
+Object LabDoor "door"
+	with
+		short_name [;
+			if(self has locked) print "locked ";
+		],
+		before [;
+			Drill:
+				if(Drill in player && Drill has general) {
+					give self ~locked;
+					give self open;
+					"You can go east.";
+				}
+		],
+		parse_name [ w1 w2;
+			w1 = NextWord();
+			w2 = NextWord();
+			if(w1 == 'door' or 'lock' or 'keyhole' or 'key-hole' or 'hole') return 1;
+			if(w1 == 'key' && w2 == 'hole') return 2;			
+			if(w1 == 'door' && w2 == 'lock') return 2;			
+		],
+		describe 2,
+		found_in LabNorth HallOutsideLab,
+		door_dir (e_to) (w_to),
+!		with_key 0,
+	has static door openable lockable locked reactive;
+
+Object Cabinet "cabinet"
+	with
+		nouns 'cabinet' 'cupboard',
+		describe 2,
+		before [;
+			Open:
+				<<Search>>;
+		],
+		found_in LabNorth LabSouth,
+	has static;
+
+! Location 2
+Object HallOutsideLab "Workshop Corridor"
+	with 
+		description "You are in the corridor outside the workshop. There's
+			a pile of metal filings here.",
+		e_to HallCorner,
+		w_to LabNorth;
+
+! Location 3
+Object HallCorner "Bend in Corridor"
+	with 
+		description "You are at a bend in the corridor.",
+		s_to HallWithLockers,
+		w_to HallOutsideLab;
+
+! Location 4
+Object DesertedClassroom "Deserted Classroom"
+	with 
+		description "You are in a deserted classroom. The benches are completely empty.",
+		s_to HallEast;
+
+! Location 5
+Object LabSouth "Workshop, South"
+	with 
+		description "You are in the southern part of the workshop. You see a cupboard here. There is a large exit door but it is locked.",
+		n_to LabNorth,
+		s_to ExitDoor;
+
+Object -> ExitDoor "exit door"
+	with
+		nouns 'exit' 'door',
+		articles "an",
+		after [;
+			Unlock:
+				deadflag = GS_WIN;
+				StopTimer(Knife);
+				StopDaemon(player);
+				print "Hooray !!!^^^^^^";
+				print "--------------------------------^";
+				"Congratulations !! You managed to escape school 
+					alive in ", turns, " minutes.";
+		],
+		describe 2,
+		door_dir (s_to),
+		with_key LargeKey,
+	has static door openable lockable locked;
+
+! Location 6
+Object TeachersLounge "Teachers' Smoking Room"
+	with 
+		description "You are in the teachers' smoking room. It's stuffy here.",
+		e_to LoungeDoor;
+
+! Location 7
+Object HallWithLockers "Corridor With Lockers"
+	with 
+		description [;
+			"You are in a corridor with ", (a) LoungeDoor, " to the west. There are a bunch of lockers here, one of which doesn't have a lock.";
+		],
+		n_to HallCorner,
+		s_to DustyClassroom,
+		e_to HallEast,
+		w_to LoungeDoor;
+
+Object LoungeDoor "door"
+	with
+		nouns 'door',
+		short_name [;
+			if(self has locked) print "locked ";
+		],
+		after [;
+			Unlock:
+				remove SmallKey;
+				scope_modified = true;
+				"Oh no !! The key broke off and got stuck in the lock.";
+		],
+		describe 2,
+		found_in TeachersLounge HallWithLockers,
+		door_dir (e_to) (w_to),
+		with_key SmallKey,
+	has static door openable lockable locked;
+
+! Location 8
+Object HallEast "Hall, East End"
+	with 
+		description "You are at the eastern end of the hall.",
+		n_to DesertedClassroom,
+		w_to HallWithLockers;
+
+! Location 9
+Object DustyClassroom "Dusty Classroom"
+	with 
+		description "You are in a dustry classroom. Half the teacher's desk is completely burned away.",
+		n_to HallWithLockers;
+		
+
+! Object 1
+!8260 DATA an electric drill, 133, DRILL
+Object Drill "electric drill" LabSouth
+	with
+		nouns 'electric' 'drill',
+		article "an",
+		before [;
+			PlugIn:
+				if(location ~= LabNorth)
+					"Where?";
+				give self general;
+				"Ok. One drill plugged in.";
+		],
+	has concealed;
+
+! Object 2
+!8270 DATA a small key, 135, KEY
+Object SmallKey "small key" HallWithLockers
+	with
+		nouns 'small' 'key',
+	has concealed;
+
+! Object 3
+!8280 DATA a large key, 6, KEY
+Object LargeKey "large key" TeachersLounge
+	with
+		nouns 'large' 'key';
+
+! Object 4
+!8290 DATA a rusty knife, 2, KNIFE
+Object Knife "rusty knife" HallOutsideLab
+	with
+		nouns 'rusty' 'knife',
+		after [;
+			Take:
+				StartTimer(self, 5);
+			Drop:
+				StopTimer(self);
+		],
+		time_left 0,
+		time_out [;
+			print "^Oops. You trip and fall on the knife. Flailing around as 
+				you fall, you somehow manage to drive it into your stomach. 
+				You cry out for help, but the only person who hears your cries
+				is the crazy chemistry teacher. With a sneer, he kicks you in 
+				the face.";
+			ByeBye();
+		];
+
+! Object 5
+!8300 DATA a crooked thorn, 2, THORN
+Object LockPick "crooked lock pick" LabNorth
+	with
+		parse_name [ w i;
+			w = NextWord();
+			while(w == 'crooked' or 'lock') { i++; w = NextWord(); }
+			if(w == 'pick' or 'lockpick' or 'lock-pick') return i + 1;
+		],
+	has reactive;
+
+! Object 6
+!8310 DATA a half-empty bottle of red wine, 135, WINE
+Object Wine "half-empty bottle of red wine" HallWithLockers
+	with
+		parse_name [ w i;
+			w = NextWord();
+			while(w == 'half-empty' or 'half' or 
+					'empty' or 'bottle' or
+					'red' or 'wine' || (w == 'of' && i)) {
+				i++; w = NextWord();
+			}
+			return i;
+		],
+		before [;
+			Drink:
+				deadflag = GS_DEAD;
+				"Yech ! ! ! This country wine tastes like arsenic ! !  
+					You start to get dizzy then tumble to the floor dead ...";
+		],
+	has concealed reactive;
+
+! Object 7
+!8320 DATA a crumpled note, 0, NOTE
+Object Note "crumpled note" selfobj
+	with
+		nouns 'crumpled' 'note',
+		description "The crumpled note reads: 'Welcome to school!
+			Today's lesson: how to escape a mad chemistry teacher. 
+			Good luck! - Nordiska SpectraVideo Klubben. 
+			P.S. If you find a SpectraVideo SV-328, please return
+			it to us.'";
+
+[ Initialise;
+	SetTime(23*60 + 20, 1);
+	lookmode = 2;
+	StartDaemon(player);
+	"^^Welcome to SchoolAdventure !^^
+		You have 40 minutes to get out of
+		school before the crazy chemistry
+		teacher blows you up !^^
+		Wait a minute ...^
+		-----------^
+	YOU ARE TRAPPED IN A SCHOOL THAT'S ABOUT TO EXPLODE AND HAVE TO ESCAPE BEFORE TIME RUNS OUT. GOOD LUCK!";	
+];
+
+
+
+
+
